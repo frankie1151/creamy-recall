@@ -8,7 +8,7 @@
 
   卡片資料不會儲存在這裡。
 */
-const CACHE_NAME = "creamy-recall-cache-cloze-v6";
+const CACHE_NAME = "creamy-recall-highlight-shortcut-k-1";
 
 const APP_FILES = [
   "./",
@@ -20,7 +20,7 @@ const APP_FILES = [
   "./icons/icon-512.png",
   "./cloze.css?v=6",
 "./cloze.js?v=6",
-"./script.js?v=cloze-6",
+"./script.js?v=highlight-shortcut-k-1",
 ];
 
 /* 安裝新版 Service Worker */
