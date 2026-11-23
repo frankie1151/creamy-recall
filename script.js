@@ -14575,3 +14575,86 @@ window.getEnglishSpeechDiagnostics = () =>
 
 window.testEnglishSpeech = text =>
   CreamyEnglishSpeech.speak(text);
+/* ---------- keyboard shortcut: yellow highlight ---------- */
+document.addEventListener("keydown", event => {
+  const isHighlightShortcut =
+    (event.metaKey || event.ctrlKey) &&
+    event.shiftKey &&
+    !event.altKey &&
+    event.code === "KeyK";
+
+  if (
+    !isHighlightShortcut ||
+    event.repeat ||
+    event.isComposing
+  ) {
+    return;
+  }
+
+  const selection = window.getSelection();
+
+  if (
+    !selection ||
+    selection.rangeCount === 0 ||
+    selection.isCollapsed
+  ) {
+    return;
+  }
+
+  const range = selection.getRangeAt(0);
+  const commonNode = range.commonAncestorContainer;
+  const commonElement =
+    commonNode.nodeType === Node.ELEMENT_NODE
+      ? commonNode
+      : commonNode.parentElement;
+
+  const editor = commonElement?.closest('[contenteditable="true"]');
+
+  /* 只容許在文字編輯器內使用 */
+  if (!editor) return;
+
+  event.preventDefault();
+
+  try {
+    document.execCommand("styleWithCSS", false, true);
+
+    let applied = document.execCommand(
+      "hiliteColor",
+      false,
+      "#ffef76"
+    );
+
+    /* Safari 相容後備 */
+    if (!applied) {
+      applied = document.execCommand(
+        "backColor",
+        false,
+        "#ffef76"
+      );
+    }
+
+    if (!applied) {
+      showToast(
+        "未能 Highlight",
+        "請重新選取文字後再按快捷鍵。",
+        "error"
+      );
+      return;
+    }
+
+    /* 通知現有編輯器內容已經改動 */
+    editor.dispatchEvent(
+      new Event("input", {
+        bubbles: true
+      })
+    );
+  } catch (error) {
+    console.error("[Highlight shortcut failed]", error);
+
+    showToast(
+      "未能 Highlight",
+      "這個瀏覽器未能套用文字標示。",
+      "error"
+    );
+  }
+});
