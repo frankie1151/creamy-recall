@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "creamy-recall-sidebar-integrated-1";
+const CACHE_NAME = "creamy-recall-sidebar-integrated-2";
 const CACHE_PREFIX = "creamy-recall-";
 
 const APP_FILES = [
