@@ -4952,7 +4952,103 @@ playSound = function(type = "save") {
 
 
 /* ---------- 學習側欄：與卡片庫共用篩選及排序 ---------- */
+function bindStudyPreviewResize(rail) {
+  const handle = rail.querySelector("#studyPreviewResizeHandle");
+  const current = rail.querySelector("#studyPreviewCurrent");
 
+  if (!handle || !current || handle.dataset.resizeBound === "1") {
+    return;
+  }
+
+  handle.dataset.resizeBound = "1";
+
+  const MIN_HEIGHT = 110;
+  const MAX_HEIGHT = 600;
+
+  let drag = null;
+
+  function applyHeight(value) {
+    const height = Math.round(
+      Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, value))
+    );
+
+    creamyFinalPreviewState.currentCardHeight = height;
+    current.style.height = `${height}px`;
+
+    handle.setAttribute("aria-valuemin", String(MIN_HEIGHT));
+    handle.setAttribute("aria-valuemax", String(MAX_HEIGHT));
+    handle.setAttribute("aria-valuenow", String(height));
+    handle.setAttribute("aria-valuetext", `卡片高度 ${height} 像素`);
+  }
+
+  applyHeight(creamyFinalPreviewState.currentCardHeight);
+
+  handle.addEventListener("pointerdown", event => {
+    if (!event.isPrimary || event.button !== 0) return;
+
+    event.preventDefault();
+
+    drag = {
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      startHeight: current.getBoundingClientRect().height
+    };
+
+    handle.setPointerCapture(event.pointerId);
+    handle.classList.add("is-resizing");
+  });
+
+  handle.addEventListener("pointermove", event => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+
+    event.preventDefault();
+
+    applyHeight(
+      drag.startHeight + event.clientY - drag.startY
+    );
+  });
+
+  function endDrag(event) {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+
+    const pointerId = drag.pointerId;
+    drag = null;
+
+    handle.classList.remove("is-resizing");
+
+    if (handle.hasPointerCapture(pointerId)) {
+      handle.releasePointerCapture(pointerId);
+    }
+  }
+
+  handle.addEventListener("pointerup", endDrag);
+  handle.addEventListener("pointercancel", endDrag);
+
+  handle.addEventListener("lostpointercapture", () => {
+    drag = null;
+    handle.classList.remove("is-resizing");
+  });
+
+  handle.addEventListener("keydown", event => {
+    const step = event.shiftKey ? 40 : 10;
+    let height = creamyFinalPreviewState.currentCardHeight;
+
+    if (event.key === "ArrowUp") {
+      height -= step;
+    } else if (event.key === "ArrowDown") {
+      height += step;
+    } else if (event.key === "Home") {
+      height = MIN_HEIGHT;
+    } else if (event.key === "End") {
+      height = MAX_HEIGHT;
+    } else {
+      return;
+    }
+
+    event.preventDefault();
+    applyHeight(height);
+  });
+}
 function renderStudyPreviewRailFinal() {
   const shell = document.querySelector(".study-shell");
   if (!shell) return;
@@ -5032,7 +5128,17 @@ function renderStudyPreviewRailFinal() {
         <h4 class="preview-section-title">正在學習</h4>
         <div id="studyPreviewCurrent"></div>
       </section>
-
+	  
+<div
+        id="studyPreviewResizeHandle"
+        class="preview-resize-handle"
+        role="separator"
+        aria-label="調整正在學習卡片的高度"
+        aria-orientation="horizontal"
+        tabindex="0"
+        title="上下拖拉調整高度；亦可使用上下方向鍵"
+      ></div>
+	  
       <section aria-label="其他卡片">
         <h4 class="preview-section-title">本輪其他卡片</h4>
         <div id="studyPreviewList" class="study-preview-list"></div>
@@ -5043,6 +5149,7 @@ function renderStudyPreviewRailFinal() {
       選項直接取自卡片庫，避免兩邊文字及值不同。
       不複製 ID 或事件，只複製 option 元素。
     */
+	  bindStudyPreviewResize(rail);
     const sources = {
       importance: els.filterImportance,
       difficulty: els.filterDifficulty,
