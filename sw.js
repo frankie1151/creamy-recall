@@ -6,11 +6,12 @@ const CACHE_PREFIX = "creamy-recall-";
 const APP_FILES = [
   "./",
   "./index.html",
-  "./style.css?v=recall-integrated-3",
+  "./style.css?v=recall-repair-4,
   "./cloze.css?v=6",
   "./cloze.js?v=6",
-  "./script.js?v=recall-integrated-3",
-  "./recall-upgrade.js?v=recall-integrated-3",
+  "./script.js?v=recall-repair-4",
+  "./recall-upgrade.js?v=recall-repair-4",
+   "./recall-repair-v4.js?v=4",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png"
