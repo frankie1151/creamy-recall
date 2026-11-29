@@ -2101,11 +2101,86 @@ body[data-theme="night"] .mini-btn.action-soft {
   color: var(--muted);
 }
 
+/* 當前卡片高度由拖拉控制，不沿用預覽卡的長寬比 */
 .preview-current-section {
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--line);
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 
+#studyPreviewCurrent {
+  height: 220px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+#studyPreviewCurrent > .study-preview-card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  aspect-ratio: auto;
+  overflow: hidden;
+}
+
+#studyPreviewCurrent .study-preview-top,
+#studyPreviewCurrent .study-preview-meta {
+  flex: 0 0 auto;
+}
+
+#studyPreviewCurrent .study-preview-q {
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  -webkit-line-clamp: unset;
+}
+
+.preview-resize-handle {
+  position: relative;
+  height: 24px;
+  margin: 4px 0;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.preview-resize-handle::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 2px;
+  background: var(--line);
+  transform: translateY(-50%);
+}
+
+.preview-resize-handle::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 42px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--muted);
+  transform: translate(-50%, -50%);
+}
+
+.preview-resize-handle:hover::after,
+.preview-resize-handle.is-resizing::after {
+  background: var(--primary-strong);
+}
+
+.preview-resize-handle:focus-visible {
+  outline: 2px solid var(--primary-strong);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
 .study-preview-list {
   min-width: 0;
 }
