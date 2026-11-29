@@ -1,15 +1,15 @@
 "use strict";
 
-const CACHE_NAME = "creamy-recall-rollback-1";
+const CACHE_NAME = "creamy-recall-sidebar-integrated-1";
 const CACHE_PREFIX = "creamy-recall-";
 
 const APP_FILES = [
   "./",
   "./index.html",
-  "./style.css?v=20260829-speech-v3-answer-menu",
+ "./style.css?v=sidebar-integrated-1",
   "./cloze.css?v=6",
   "./cloze.js?v=6",
-  "./script.js?v=highlight-shortcut-k-1",
+"./script.js?v=sidebar-integrated-1",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png"
