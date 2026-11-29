@@ -1903,7 +1903,6 @@ body[data-theme="night"] .mini-btn.action-soft {
   .study-preview-list {
     grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
   }
-}
 
 /* =========================================================
    Patch v3: stat color fix, uniform preview cards, study search, deck drag sort
@@ -2022,44 +2021,93 @@ body[data-theme="night"] .mini-btn.action-soft {
   font-size: 13px;
 }
 
-/* ---------- Study preview search ---------- */
+/* ---------- 學習側欄搜尋與共用篩選 ---------- */
 
-.study-preview-tools {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  margin-bottom: 12px;
+.preview-search-label {
+  display: block;
+  margin-bottom: 7px;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .study-preview-search {
+  width: 100%;
   min-width: 0;
-  height: 44px;
-  min-height: 44px;
-  border-radius: 999px;
+  min-height: 46px;
+  border-radius: 16px;
   border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--card-strong) 88%, white);
+  background: var(--card-strong);
   color: var(--text);
-  padding: 0 16px;
-  font-size: 15px;
-  outline: none;
+  padding: 10px 13px;
+  font-size: 16px;
 }
 
 .study-preview-search:focus {
-  border-color: color-mix(in srgb, var(--primary) 68%, var(--line));
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 20%, transparent);
+  border-color: var(--primary-strong);
+  box-shadow:
+    0 0 0 3px
+    color-mix(in srgb, var(--primary) 22%, transparent);
 }
 
-.study-preview-scope {
-  width: auto;
-  height: 44px;
-  min-height: 44px;
-  border-radius: 14px;
+.preview-filters {
+  margin: 12px 0;
   border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--card-strong) 88%, white);
-  color: var(--text);
-  padding: 0 10px;
+  border-radius: 16px;
+  background: var(--card-strong);
+  overflow: hidden;
+}
+
+.preview-filters summary {
+  min-height: 46px;
+  padding: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.preview-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 0 12px 12px;
+}
+
+.preview-filter-grid label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.preview-filter-grid label > span {
+  color: var(--muted);
   font-size: 13px;
-  outline: none;
+}
+
+.preview-filter-grid select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px;
+  font-size: 14px;
+}
+
+.preview-filter-grid .preview-sort-field {
+  grid-column: 1 / -1;
+}
+
+.preview-section-title {
+  margin: 15px 0 10px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.preview-current-section {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.study-preview-list {
+  min-width: 0;
 }
 
 /* ---------- Study preview cards ---------- */
