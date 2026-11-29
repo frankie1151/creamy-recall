@@ -3596,7 +3596,8 @@ const creamyFinalPreviewState = {
   studyState: "",
   starred: "",
   sort: "updated",
-  filtersOpen: false
+  filtersOpen: false,
+  currentCardHeight: 220
 };
 
 let creamyFinalSplitDepthSaveTimer = null;
