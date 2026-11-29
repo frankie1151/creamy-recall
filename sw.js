@@ -1,15 +1,16 @@
 "use strict";
 
-const CACHE_NAME = "creamy-recall-sidebar-integrated-2";
+const CACHE_NAME = "creamy-recall-integrated-3";
 const CACHE_PREFIX = "creamy-recall-";
 
 const APP_FILES = [
   "./",
   "./index.html",
- "./style.css?v=sidebar-integrated-1",
+  "./style.css?v=recall-integrated-3",
   "./cloze.css?v=6",
   "./cloze.js?v=6",
-"./script.js?v=sidebar-integrated-1",
+  "./script.js?v=recall-integrated-3",
+  "./recall-upgrade.js?v=recall-integrated-3",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png"
