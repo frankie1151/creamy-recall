@@ -5010,3 +5010,478 @@ body.ipad-immersive
 .card-speak-english-btn:active {
   transform: scale(0.94);
 }
+/* =========================================================
+   Recall integrated v3
+   ========================================================= */
+
+:root {
+  --recent-operation-color: #b6532c;
+}
+
+body[data-theme="lavender"] {
+  --recent-operation-color: #7043ac;
+}
+
+body[data-theme="mint"] {
+  --recent-operation-color: #176b4c;
+}
+
+body[data-theme="sky"] {
+  --recent-operation-color: #245f99;
+}
+
+body[data-theme="night"] {
+  --recent-operation-color: #d5afff;
+}
+
+body[data-theme="library"] {
+  --recent-operation-color: #62391f;
+}
+
+body[data-theme="mono"] {
+  --recent-operation-color: #292929;
+}
+
+/* ---------- 正在學習：真正跟隨外層高度 ---------- */
+
+/*
+ * 覆蓋舊 .study-preview-card 的三個 !important 固定高度。
+ * 不刪其他預覽卡的高度規則。
+ */
+#studyPreviewCurrent {
+  box-sizing: border-box;
+  padding: 4px;
+  overflow: hidden;
+}
+
+#studyPreviewCurrent > .study-preview-card {
+  display: flex !important;
+  flex-direction: column !important;
+
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: none !important;
+
+  gap: 8px;
+  padding: 12px;
+
+  aspect-ratio: auto !important;
+  transform: none !important;
+  overflow: hidden;
+}
+
+/* 內側外框不再被外層裁切，移除刺眼綠色大光暈 */
+#studyPreviewCurrent > .study-preview-card.active {
+  border: 1px solid
+    color-mix(in srgb, var(--primary-strong) 76%, var(--line)) !important;
+
+  box-shadow:
+    inset 0 0 0 1px
+    color-mix(in srgb, var(--primary-strong) 48%, transparent) !important;
+
+  background: var(--card-strong);
+}
+
+#studyPreviewCurrent .study-preview-top {
+  flex: 0 0 auto;
+}
+
+#studyPreviewCurrent .study-preview-q {
+  display: block !important;
+  flex: 1 1 0;
+  min-height: 0;
+
+  overflow: hidden;
+  margin: 0;
+
+  -webkit-line-clamp: unset !important;
+}
+
+#studyPreviewCurrent .study-preview-meta {
+  flex: 0 0 auto;
+
+  min-height: 0;
+  max-height: none;
+
+  gap: 4px;
+  overflow: hidden;
+}
+
+#studyPreviewCurrent .study-preview-pill {
+  padding: 3px 6px;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+/* 不再畫一條巨大雙層拖拉軌 */
+.preview-resize-handle {
+  height: 22px;
+  margin: 2px 0;
+}
+
+.preview-resize-handle::before {
+  height: 1px;
+}
+
+.preview-resize-handle::after {
+  width: 36px;
+  height: 4px;
+  background: var(--line-strong);
+}
+
+.preview-resize-handle:hover::after,
+.preview-resize-handle.is-resizing::after {
+  background: var(--primary-strong);
+}
+
+.study-preview-card.from-all-decks {
+  border-style: dashed;
+}
+
+/* ---------- 共用工具列及查看視窗 ---------- */
+
+.cr-section-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.cr-section-toolbar h3 {
+  margin: 0;
+}
+
+.cr-readonly-card {
+  width: min(940px, 100%);
+}
+
+.cr-viewer-content {
+  font-size: clamp(18px, 1.4vw, 22px);
+  line-height: 1.75;
+}
+
+.cr-viewer-answer {
+  margin: 18px 0;
+}
+
+.cr-viewer-answer > summary {
+  cursor: pointer;
+  min-height: 48px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-weight: 800;
+}
+
+.cr-info-message {
+  padding: 12px;
+  border-left: 3px solid var(--primary-strong);
+  background: var(--accent-strong);
+  color: var(--text);
+  line-height: 1.6;
+}
+
+/* ---------- 最近操作：不佔尺寸的持續外框 ---------- */
+
+.wall-card.cr-recent-card {
+  position: relative;
+
+  outline: 3px solid var(--recent-operation-color);
+  outline-offset: -3px;
+}
+
+.cr-recent-label {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+
+  padding: 4px 8px;
+  border-radius: 8px;
+
+  background: var(--recent-operation-color);
+  color: #ffffff;
+
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.4;
+
+  pointer-events: none;
+}
+
+body[data-theme="night"] .cr-recent-label {
+  color: #211f2b;
+}
+
+.cr-recent-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+
+  margin-bottom: 16px;
+  padding: 10px 12px;
+
+  border-left: 3px solid var(--recent-operation-color);
+  border-radius: 12px;
+
+  background: var(--card-strong);
+  color: var(--text);
+}
+
+.cr-recent-entry > span {
+  flex: 1 1 220px;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 複習 Deck ---------- */
+
+.cr-review-count {
+  display: block;
+  margin: 12px 0 4px;
+
+  font-size: 38px;
+  line-height: 1;
+}
+
+.cr-review-deck-content {
+  min-width: 0;
+}
+
+/* ---------- 日曆：大字、無細小圓點 ---------- */
+
+.cr-calendar-day {
+  min-width: 0;
+  min-height: 124px;
+
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+
+  padding: 12px 9px;
+}
+
+.cr-day-number {
+  font-size: 23px;
+  line-height: 1.1;
+}
+
+.cr-day-desktop {
+  font-size: clamp(13px, 1.1vw, 18px);
+  font-weight: 750;
+  line-height: 1.4;
+}
+
+.cr-day-mobile {
+  display: none;
+}
+
+.cr-calendar-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.cr-calendar-summary > div {
+  min-width: 0;
+  padding: 16px;
+
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card-strong);
+}
+
+.cr-calendar-summary span {
+  display: block;
+  margin-bottom: 10px;
+  color: var(--muted);
+}
+
+.cr-calendar-summary strong {
+  display: block;
+  font-size: clamp(20px, 2vw, 30px);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.cr-calendar-note {
+  margin-top: 16px;
+  line-height: 1.7;
+}
+
+/* ---------- 每日隨機 ---------- */
+
+.cr-random-form {
+  display: grid;
+  gap: 18px;
+}
+
+.cr-random-form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 14px;
+
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.cr-random-form legend {
+  padding: 0 6px;
+  font-weight: 800;
+}
+
+.cr-check-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.cr-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+
+  min-height: 48px;
+  padding: 8px;
+  cursor: pointer;
+}
+
+.cr-check input {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  margin: 0;
+}
+
+.cr-random-form > .primary-btn,
+.cr-random-result > .primary-btn {
+  min-height: 50px;
+}
+
+.cr-random-result {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.cr-random-result h3,
+.cr-random-result p {
+  margin: 0;
+}
+
+.cr-random-emoji {
+  font-size: 54px;
+  animation: crDrawCard 360ms ease both;
+}
+
+.cr-random-progress {
+  font-size: clamp(26px, 4vw, 42px);
+  font-weight: 850;
+}
+
+.cr-random-complete .cr-random-emoji,
+#studyCompleteState.cr-random-complete h3 {
+  animation: crFinishCard 600ms ease both;
+}
+
+/* 隨機題組使用既有翻卡介面，覆蓋 iPad 強制 split 的顯示規則 */
+body.cr-random-session #studyCardSplit {
+  display: none !important;
+}
+
+body.cr-random-session #studyCardFlip {
+  display: block !important;
+}
+
+body.cr-random-session.ipad-force-split #studyCardFlip {
+  display: block !important;
+}
+
+@keyframes crDrawCard {
+  from {
+    opacity: 0;
+    transform: translateY(8px) rotate(-5deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes crFinishCard {
+  0% { transform: scale(0.96); }
+  45% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+
+@media (max-width: 900px) {
+  .cr-calendar-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .cr-calendar-day {
+    min-height: 78px;
+    padding: 8px 4px;
+    gap: 8px;
+  }
+
+  .cr-day-number {
+    font-size: 20px;
+  }
+
+  .cr-day-desktop {
+    display: none;
+  }
+
+  .cr-day-mobile {
+    display: block;
+    font-size: 11px;
+    font-weight: 750;
+  }
+
+  .cr-calendar-summary {
+    gap: 10px;
+  }
+
+  .cr-calendar-summary > div {
+    padding: 12px;
+  }
+
+  .cr-calendar-summary strong {
+    font-size: 20px;
+  }
+
+  .cr-check-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .cr-recent-entry button {
+    min-height: 44px;
+  }
+
+  .cr-random-form > .primary-btn,
+  .cr-random-result > .primary-btn {
+    width: 100%;
+  }
+}
+
+body.reduce-motion .cr-random-emoji,
+body.reduce-motion .cr-random-complete,
+body.reduce-motion #studyCompleteState.cr-random-complete h3 {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cr-random-emoji,
+  .cr-random-complete,
+  #studyCompleteState.cr-random-complete h3 {
+    animation: none !important;
+  }
+}
