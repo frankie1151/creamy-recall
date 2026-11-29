@@ -707,6 +707,7 @@ delete s.progress.cakesCompleted;
   } else {
     s.decks = raw.decks.map(deck => ({
       id: deck.id || uid("deck"),
+		_mts: Number(deck._mts || 0),
       name: deck.name || "Deck",
       color: deck.color || "#eeeeee",
       protected: !!deck.protected || deck.id === "uncategorized",
@@ -815,8 +816,9 @@ function normalizeNote(note, decks, deckNameMap) {
   const answerHtml = sanitizeRichHtml(note.answerHtml || nl2brHtml(note.answer || note.back || ""));
 
   return {
-    id: note.id || uid("note"),
-    deckId,
+ id: note.id || uid("note"),
+_mts: Number(note._mts || 0),
+deckId,
     subject: deck.name,
     question: note.question || stripHtml(questionHtml),
     answer: note.answer || stripHtml(answerHtml),
@@ -5675,35 +5677,9 @@ window.creamyModalResetScrollFinal = creamyModalResetScrollFinal;
     showToast("已複製卡片", getPlainPreviewFromHtml(clone.questionHtml, 18), "success");
   }
 
-  function creamyMetaDeleteNote(noteId) {
-    const note = creamyMetaFindNote(noteId);
-    if (!note) return;
-
-    const ok = window.confirm(`確定要刪除這張卡片嗎？\n\n${getPlainPreviewFromHtml(note.questionHtml, 40)}`);
-    if (!ok) return;
-
-    appState.notes = appState.notes.filter(n => n.id !== noteId);
-
-    if (studyState?.active) {
-      studyState.notes = studyState.notes.filter(n => n.id !== noteId);
-      studyState.total = studyState.notes.length;
-
-      if (studyState.index >= studyState.notes.length) {
-        studyState.index = Math.max(0, studyState.notes.length - 1);
-      }
-    }
-
-    creamyFinalSave("卡片已刪除");
-
-    if (studyState?.active && studyState.notes.length) {
-      renderStudyMode();
-    } else if (studyState?.active) {
-      renderStudyComplete();
-    }
-
-    renderNotes();
-    showToast("卡片已刪除", "", "warn");
-  }
+function creamyMetaDeleteNote(noteId) {
+  return deleteNote(noteId);
+}
 
   function creamyMetaUpdateImportance(noteId, value) {
     const note = creamyMetaFindNote(noteId);
@@ -8434,315 +8410,522 @@ if ("serviceWorker" in navigator) {
     return meta;
   };
 
-  /* ---------- 已推送記錄 + 卡片指紋快照 ---------- */
-  async function getMeta() {
-    try { return (await kvGet(stateDb, STATE_STORE, "cloud-meta")) || { notes: [], decks: [], stateMts: 0, snap: {} }; }
-    catch { return { notes: [], decks: [], stateMts: 0, snap: {} }; }
+/* ---------- 同步核心 v4：保留刪除標記 ---------- */
+
+  let baselineReady = false;
+  let noteSnapshot = new Map();
+  let deckSnapshot = new Map();
+  let stateSnapshot = "";
+  let revision = 0;
+  let pulling = false;
+
+  const keyOf = value => String(value ?? "");
+  const repair = () => window.CreamyRepairV4;
+
+  function stateFingerprint() {
+    return JSON.stringify({
+      progress: appState.progress,
+      settings: appState.settings
+    });
   }
-  async function setMeta(obj) {
-    try { await kvSet(stateDb, STATE_STORE, "cloud-meta", obj); } catch {}
+
+  function initializeBaseline() {
+    if (baselineReady || !appState) return;
+
+    noteSnapshot = new Map(
+      appState.notes.map(note => [
+        keyOf(note.id),
+        fingerprint(note)
+      ])
+    );
+
+    deckSnapshot = new Map(
+      appState.decks.map(deck => [
+        keyOf(deck.id),
+        fingerprint(deck)
+      ])
+    );
+
+    stateSnapshot = stateFingerprint();
+    baselineReady = true;
+  }
+
+  function stampChanges() {
+    initializeBaseline();
+
+    const now = Date.now();
+
+    for (const [items, snapshot] of [
+      [appState.notes, noteSnapshot],
+      [appState.decks, deckSnapshot]
+    ]) {
+      for (const item of items) {
+        const key = keyOf(item.id);
+        const next = fingerprint(item);
+
+        if (snapshot.get(key) !== next) {
+          item._mts = Math.max(
+            now,
+            Number(item._mts || 0) + 1
+          );
+        } else if (!item._mts) {
+          item._mts = getMts(item);
+        }
+
+        snapshot.set(key, next);
+      }
+    }
+
+    const nextState = stateFingerprint();
+
+    if (nextState !== stateSnapshot) {
+      localStateMts = Math.max(
+        now,
+        localStateMts + 1
+      );
+
+      stateSnapshot = nextState;
+    }
+  }
+
+  function acceptBaseline() {
+    baselineReady = false;
+    initializeBaseline();
+  }
+
+  async function getMeta() {
+    return await kvGet(
+      stateDb,
+      STATE_STORE,
+      "cloud-meta"
+    ) || {};
+  }
+
+  async function setMeta() {
+    await kvSet(
+      stateDb,
+      STATE_STORE,
+      "cloud-meta",
+      { stateMts: localStateMts, syncVersion: 4 }
+    );
+  }
+
+  async function fetchRows(table, query = "select=id,data") {
+    const rows = [];
+
+    for (let offset = 0; ; offset += 1000) {
+      const response = await fetch(
+        `${SB_URL}/rest/v1/${table}?${query}`,
+        {
+          cache: "no-store",
+          headers: {
+            ...H(),
+            "Range-Unit": "items",
+            Range: `${offset}-${offset + 999}`
+          }
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(
+          `${table} read failed: HTTP ${response.status}`
+        );
+      }
+
+      const batch = await response.json();
+
+      if (!Array.isArray(batch)) {
+        throw new Error(`${table}: invalid response`);
+      }
+
+      rows.push(...batch);
+
+      if (batch.length < 1000) return rows;
+    }
+  }
+
+  async function readRemote() {
+    const [decks, notes, states] = await Promise.all([
+      fetchRows("decks"),
+      fetchRows("notes"),
+      fetchRows("app_state", "id=eq.main&select=id,data")
+    ]);
+
+    return {
+      decks,
+      notes,
+      state: states[0]?.data || null
+    };
   }
 
   async function upsert(table, rows) {
-    for (let i = 0; i < rows.length; i += 80) {
-      const res = await fetch(`${SB_URL}/rest/v1/${table}`, {
-        method: "POST",
-        headers: { ...H(), "Content-Type": "application/json", Prefer: "resolution=merge-duplicates" },
-        body: JSON.stringify(rows.slice(i, i + 80))
-      });
-      if (!res.ok) throw new Error(`${table} upsert ${res.status}`);
+    for (let index = 0; index < rows.length; index += 80) {
+      const response = await fetch(
+        `${SB_URL}/rest/v1/${table}`,
+        {
+          method: "POST",
+          headers: {
+            ...H(),
+            "Content-Type": "application/json",
+            Prefer: "resolution=merge-duplicates"
+          },
+          body: JSON.stringify(
+            rows.slice(index, index + 80)
+          )
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(
+          `${table} write failed: HTTP ${response.status}`
+        );
+      }
     }
   }
-async function deleteRows(table, ids) {
-  for (const id of ids) {
-    const response = await fetch(
-      `${SB_URL}/rest/v1/${table}?id=eq.${enc(id)}`,
-      {
-        method: "DELETE",
-        headers: {
-          ...H(),
-          Prefer: "return=representation"
-        }
-      }
+
+  function mergeRemote(remote) {
+    const api = repair();
+
+    if (!api) {
+      throw new Error("recall-repair-v4.js 未載入");
+    }
+
+    api.rememberHistory();
+
+    const localLearning = clone(
+      appState.progress.dailyLearningV3 || {}
     );
 
-    const text = await response.text();
+    api.mergeDeleted(
+      remote.state?.deletedRecordsV4
+    );
 
-    let result;
-    try {
-      result = text ? JSON.parse(text) : null;
-    } catch {
-      result = null;
+    // 先收集刪除標記，再合併活資料。
+    for (const type of ["notes", "decks"]) {
+      for (const row of remote[type]) {
+        if (!row?.data?._deleted) continue;
+
+        const key = keyOf(row.id);
+        if (!key) continue;
+
+        api.mergeDeleted({
+          [type]: {
+            [key]:
+              Number(row.data._mts) || 1
+          }
+        });
+      }
     }
 
-    if (!response.ok) {
-      const detail = {
-        table,
-        id,
-        status: response.status,
-        code: result?.code || "",
-        message: result?.message || response.statusText
-      };
+    for (const type of ["decks", "notes"]) {
+      const deleted = api.ledger()[type];
 
-      console.error("[雲端刪除失敗]", detail);
-
-      throw new Error(
-        `${table} delete failed: HTTP ${response.status}; ` +
-        `${detail.code} ${detail.message}`
+      const merged = new Map(
+        appState[type].map(item => [
+          keyOf(item.id),
+          item
+        ])
       );
+
+      for (const row of remote[type]) {
+        const incoming = row?.data;
+        const key = keyOf(row?.id);
+
+        if (
+          !incoming ||
+          !key ||
+          incoming._deleted ||
+          Object.hasOwn(deleted, key)
+        ) continue;
+
+        const candidate = {
+          ...incoming,
+          id: key
+        };
+
+        const local = merged.get(key);
+
+        if (!local || getMts(candidate) > getMts(local)) {
+          merged.set(key, candidate);
+        }
+      }
+
+      appState[type] = [...merged.values()];
     }
 
-    console.info("[雲端刪除回應]", {
-      table,
-      id,
-      status: response.status,
-      returnedRows: Array.isArray(result)
-        ? result.length
-        : "未取得資料列清單"
+    const remoteMts = Number(
+      remote.state?._mts || 0
+    );
+
+    if (remoteMts > localStateMts) {
+      if (remote.state.progress) {
+        appState.progress = {
+          ...appState.progress,
+          ...remote.state.progress
+        };
+      }
+
+      if (remote.state.settings) {
+        appState.settings = {
+          ...appState.settings,
+          ...remote.state.settings
+        };
+      }
+
+      localStateMts = remoteMts;
+    }
+
+    // 學習索引採聯集，不因整份進度較新而遺失另一台的已學卡。
+    api.mergeLearning(localLearning);
+    api.mergeLearning(
+      remote.state?.progress?.dailyLearningV3
+    );
+
+    api.enforceDeleted();
+
+    const nameMap = new Map(
+      appState.decks.map(deck => [
+        deck.name,
+        deck.id
+      ])
+    );
+
+    appState.notes = appState.notes.map(note => {
+      const normalized = normalizeNote(
+        note,
+        appState.decks,
+        nameMap
+      );
+
+      normalized._mts = getMts(note);
+      return normalized;
     });
+
+    api.rememberHistory();
+    api.enforceDeleted();
+    acceptBaseline();
   }
-}
 
-  /* ---------- 推送本機 → 雲端 ---------- */
-  async function pushState() {
-    if (pushing || !appState || !pullDone) return;
-    pushing = true;
-    setCloudStatus("☁️ 同步中…");
-    try {
-      const meta = await getMeta();
-      const snap = meta.snap || {};
-      const newSnap = {};
+  async function writeRemote(snapshot, stateMts) {
+    const deleted = snapshot.deletedRecordsV4 || {
+      notes: {},
+      decks: {}
+    };
 
-      // 逐張卡判斷有冇改：改咗就蓋上 Date.now()（≈編輯時間）
-      appState.notes.forEach(n => {
-        const f = fingerprint(n);
-        newSnap[n.id] = f;
-        if (snap[n.id] === undefined) {
-          if (!n._mts) n._mts = getMts(n);        // 首次見到：用 updatedAt 推算，穩定
-        } else if (snap[n.id] !== f) {
-          n._mts = Date.now();                    // 真係改過：蓋新時間戳
-        } else if (!n._mts) {
-          n._mts = getMts(n);
+    const deckRows = snapshot.decks.map(deck => ({
+      id: deck.id,
+      data: deck
+    }));
+
+    const noteRows = snapshot.notes.map(note => ({
+      id: note.id,
+      deck_id: note.deckId,
+      data: note
+    }));
+
+    for (const [key, timestamp] of Object.entries(
+      deleted.decks || {}
+    )) {
+      if (key === "uncategorized") continue;
+
+      deckRows.push({
+        id: key,
+        data: {
+          id: key,
+          _deleted: true,
+          _mts: timestamp
         }
       });
-
-      const curNoteIds = appState.notes.map(n => n.id);
-      const curDeckIds = appState.decks.map(d => d.id);
-
-      let delNotes = (meta.notes || []).filter(id => !curNoteIds.includes(id));
-      const delDecks = (meta.decks || []).filter(id => !curDeckIds.includes(id) && id !== "uncategorized");
-      if (curNoteIds.length === 0 && delNotes.length > 5) delNotes = []; // 安全網
-
-      await upsert("decks", appState.decks.map(d => ({ id: d.id, data: d })));
-      await upsert("notes", appState.notes.map(n => ({ id: n.id, deck_id: n.deckId, data: n })));
-      await upsert("app_state", [{
-        id: "main",
-        data: { version: appState.version, progress: appState.progress, settings: appState.settings, _mts: localStateMts }
-      }]);
-
-      if (delNotes.length) await deleteRows("notes", delNotes);
-      if (delDecks.length) await deleteRows("decks", delDecks);
-
-      await setMeta({ notes: curNoteIds, decks: curDeckIds, stateMts: localStateMts, snap: newSnap });
-
-      const t = new Date();
-      setCloudStatus(`☁️ 已同步 ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`);
-    } catch (e) {
-      console.error("cloud push fail", e);
-      setCloudStatus("⚠️ 雲端同步失敗");
-    } finally {
-      pushing = false;
     }
+
+    for (const [key, timestamp] of Object.entries(
+      deleted.notes || {}
+    )) {
+      noteRows.push({
+        id: key,
+        // 使用有效 Deck，避免外鍵要求導致寫入失敗。
+        deck_id: "uncategorized",
+        data: {
+          id: key,
+          _deleted: true,
+          _mts: timestamp
+        }
+      });
+    }
+
+    await upsert("decks", deckRows);
+    await upsert("notes", noteRows);
+
+    await upsert("app_state", [{
+      id: "main",
+      data: {
+        version: snapshot.version,
+        progress: snapshot.progress,
+        settings: snapshot.settings,
+        deletedRecordsV4: deleted,
+        _mts: stateMts
+      }
+    }]);
+  }
+
+  function showSynced() {
+    const time = new Date();
+
+    setCloudStatus(
+      `☁️ 已同步 ${
+        String(time.getHours()).padStart(2, "0")
+      }:${
+        String(time.getMinutes()).padStart(2, "0")
+      }`
+    );
   }
 
   function schedulePush() {
+    revision += 1;
+
     if (!pullDone) return;
-    localStateMts = Date.now();           // 任何存檔都當作「進度有改動」
+
     clearTimeout(pushTimer);
     pushTimer = setTimeout(pushState, 1800);
   }
 
-  /* ---------- 覆寫 saveStateNow ---------- */
   const _baseSaveState = saveStateNow;
-  saveStateNow = async function (cs = appState, msg = "已儲存") {
-    const r = await _baseSaveState(cs, msg);
-    schedulePush();
-    return r;
+
+  saveStateNow = async function (
+    customState = appState,
+    message = "已儲存"
+  ) {
+    if (appState && customState === appState) {
+      stampChanges();
+    }
+
+    const result = await _baseSaveState(
+      customState,
+      message
+    );
+
+    if (appState && customState === appState) {
+      try {
+        await setMeta();
+      } catch (error) {
+        console.error("[同步時間戳保存失敗]", error);
+      }
+
+      schedulePush();
+    }
+
+    return result;
   };
 
-  /* ---------- 開機：由雲端落資料並合併（毫秒級 last-write-wins） ---------- */
-  async function pullState() {
-    setCloudStatus("☁️ 載入雲端資料…");
+  async function pushState() {
+    if (
+      pushing ||
+      pulling ||
+      !appState ||
+      !pullDone
+    ) {
+      if (pushing || pulling) schedulePush();
+      return;
+    }
+
+    pushing = true;
+    const startingRevision = revision;
+
+    setCloudStatus("☁️ 同步中…");
+
     try {
-      const meta = await getMeta();
-      localStateMts = Number(meta.stateMts || 0);
+      // 每次推送前先讀取雲端刪除標記。
+      // 讀取失敗就不盲目覆蓋雲端。
+      const remote = await readRemote();
 
-      const [dRes, nRes, sRes] = await Promise.all([
-        fetch(`${SB_URL}/rest/v1/decks?select=data`, { headers: H() }),
-        fetch(`${SB_URL}/rest/v1/notes?select=data`, { headers: H() }),
-        fetch(`${SB_URL}/rest/v1/app_state?id=eq.main&select=data`, { headers: H() })
-      ]);
+      stampChanges();
+      mergeRemote(remote);
 
-      const remoteDecks = dRes.ok ? (await dRes.json()).map(r => r.data).filter(Boolean) : [];
-      const remoteNotes = nRes.ok ? (await nRes.json()).map(r => r.data).filter(Boolean) : [];
-      const remoteState = sRes.ok ? ((await sRes.json())[0]?.data || null) : null;
+      await kvSet(
+        stateDb,
+        STATE_STORE,
+        STATE_KEY,
+        appState
+      );
 
-      // decks 合併
-      const deckMap = new Map(appState.decks.map(d => [d.id, d]));
-      remoteDecks.forEach(d => { if (d && d.id) deckMap.set(d.id, d); });
-      appState.decks = [...deckMap.values()];
-      if (!appState.decks.some(d => d.id === "uncategorized")) {
-        appState.decks.unshift({ id: "uncategorized", name: "Uncategorized", color: "#eeeeee", protected: true, createdAt: Date.now() });
+      const snapshot = clone(appState);
+      const snapshotMts = localStateMts;
+
+      await writeRemote(snapshot, snapshotMts);
+      await setMeta();
+
+      showSynced();
+    } catch (error) {
+      console.error("[雲端同步失敗]", error);
+      setCloudStatus("⚠️ 雲端同步失敗；本機資料保留");
+    } finally {
+      pushing = false;
+
+      // 同步期間若又有操作，補推一次。
+      if (revision !== startingRevision) {
+        clearTimeout(pushTimer);
+        pushTimer = setTimeout(pushState, 1800);
       }
+    }
+  }
 
-      // notes：用 _mts 比，遲嗰個贏
-      const noteMap = new Map(appState.notes.map(n => [n.id, n]));
-      remoteNotes.forEach(rn => {
-        if (!rn || !rn.id) return;
-        const local = noteMap.get(rn.id);
-        if (!local) { noteMap.set(rn.id, rn); return; }
-        if (getMts(rn) > getMts(local)) noteMap.set(rn.id, rn);
-      });
+  async function pullState() {
+    if (!appState || pulling || pushing) return;
 
-      const nameMap = new Map(appState.decks.map(d => [d.name, d.id]));
-      appState.notes = [...noteMap.values()].map(n => {
-        const norm = normalizeNote(n, appState.decks, nameMap);
-        norm._mts = getMts(n);     // normalizeNote 會洗走 _mts，要補返
-        return norm;
-      });
+    pulling = true;
+    setCloudStatus("☁️ 載入雲端資料…");
 
-      // 進度／設定：雲端較遲先覆蓋
-      if (remoteState) {
-        const rMts = Number(remoteState._mts || 0);
-        if (rMts > localStateMts) {
-          if (remoteState.progress) appState.progress = { ...appState.progress, ...remoteState.progress };
-          if (remoteState.settings) appState.settings = { ...appState.settings, ...remoteState.settings };
-          localStateMts = rMts;
-        }
-      }
+    try {
+      const remote = await readRemote();
 
-      await _baseSaveState(appState, "已同步雲端");
+      stampChanges();
+      mergeRemote(remote);
 
-      // 重建快照基準
-      const snap = {};
-      appState.notes.forEach(n => { snap[n.id] = fingerprint(n); });
-      await setMeta({
-        notes: appState.notes.map(n => n.id),
-        decks: appState.decks.map(d => d.id),
-        stateMts: localStateMts,
-        snap
-      });
+      await kvSet(
+        stateDb,
+        STATE_STORE,
+        STATE_KEY,
+        appState
+      );
+
+      await setMeta();
 
       applyTheme(appState.settings.theme || "cream");
       await renderAll();
 
-      const t = new Date();
-      setCloudStatus(`☁️ 已同步 ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`);
-    } catch (e) {
-      console.error("cloud pull fail", e);
-      setCloudStatus("⚠️ 雲端載入失敗（用本機資料）");
+      showSynced();
+    } catch (error) {
+      console.error("[雲端載入失敗]", error);
+      setCloudStatus("⚠️ 雲端載入失敗；使用本機資料");
     } finally {
+      pulling = false;
       pullDone = true;
-      schedulePush(); // 把合併結果＋_mts 推返上雲
+      schedulePush();
     }
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    creamyFinalWhenReady(() => setTimeout(pullState, 400));
+    creamyFinalWhenReady(async () => {
+      try {
+        const meta = await getMeta();
+
+        localStateMts = Math.max(
+          localStateMts,
+          Number(meta.stateMts || 0)
+        );
+      } catch (error) {
+        console.error("[同步中繼資料讀取失敗]", error);
+      }
+
+      initializeBaseline();
+      setTimeout(pullState, 400);
+    });
   });
 
   window.creamyCloudPull = pullState;
   window.creamyCloudPush = pushState;
 })();
-/* =========================================================
-   DECK DEDUPE FIX：清走重複「空白」deck（安全：有卡嘅唔郁）
-   ========================================================= */
-(function () {
-  if (window.__creamyDeckDedupe) return;
-  window.__creamyDeckDedupe = true;
 
-  let busy = false;
-
-  function dedupeDecksSafe() {
-    if (!appState?.decks?.length) return { changed: false, removed: 0 };
-
-    const noteCount = {};
-    appState.notes.forEach(n => {
-      noteCount[n.deckId] = (noteCount[n.deckId] || 0) + 1;
-    });
-
-    const groups = new Map();
-    appState.decks.forEach(d => {
-      const key = String(d.name || "").trim();
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(d);
-    });
-
-    const removedIds = [];
-
-    groups.forEach(list => {
-      if (list.length <= 1) return;
-
-      const withNotes = list.filter(d => (noteCount[d.id] || 0) > 0);
-      const empty = list.filter(d => (noteCount[d.id] || 0) === 0);
-
-      if (withNotes.length > 0) {
-        // 有卡嘅全部保留；只刪走同名嘅「空白」重複
-        empty.forEach(d => {
-          if (d.id === "uncategorized" || d.protected) return;
-          removedIds.push(d.id);
-        });
-      } else {
-        // 全部都係空：deterministic 保留一個，其餘刪
-        list.sort((a, b) => {
-          if (a.id === "uncategorized") return -1;
-          if (b.id === "uncategorized") return 1;
-          if (!!b.protected !== !!a.protected) return (b.protected ? 1 : 0) - (a.protected ? 1 : 0);
-          if ((a.createdAt || 0) !== (b.createdAt || 0)) return (a.createdAt || 0) - (b.createdAt || 0);
-          return String(a.id).localeCompare(String(b.id));
-        });
-        list.slice(1).forEach(d => removedIds.push(d.id));
-      }
-    });
-
-    if (!removedIds.length) return { changed: false, removed: 0 };
-
-    const removed = new Set(removedIds);
-    appState.decks = appState.decks.filter(d => !removed.has(d.id));
-
-    if (!appState.decks.some(d => d.id === "uncategorized")) {
-      appState.decks.unshift({
-        id: "uncategorized", name: "Uncategorized",
-        color: "#eeeeee", protected: true, createdAt: Date.now()
-      });
-    }
-
-    return { changed: true, removed: removedIds.length };
-  }
-
-  async function run() {
-    if (busy || !appState) return;
-    const res = dedupeDecksSafe();
-    if (!res.changed) return;
-
-    busy = true;
-    try {
-      requestSave("已清理重複 Deck");     // 觸發 push → 雲端會一齊刪走
-      showToast("已清理重複 Deck", `移除 ${res.removed} 個空白重複資料夾`, "success");
-      if (typeof renderAll === "function") await renderAll();
-    } finally {
-      setTimeout(() => { busy = false; }, 600);
-    }
-  }
-
-  creamyFinalWhenReady(() => {
-    setTimeout(run, 2500);          // 等開機 pull 完
-    setTimeout(run, 6500);          // 再 check 一次（網絡慢）
-    setInterval(run, 30000);        // 之後其他機 sync 入嚟都會清
-  });
-
-  window.creamyDeckDedupeNow = run; // 想即刻清可以 console 打呢個
-})();
 /* =========================================================
    iOS 翻卡單擊修正:用 pointerup 取代 click
    原因:翻卡內容 .study-content 係 overflow:auto,
