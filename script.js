@@ -162,7 +162,6 @@ function collectEls() {
     statNewToday: document.getElementById("statNewToday"),
     statDoneToday: document.getElementById("statDoneToday"),
     statStreak: document.getElementById("statStreak"),
-    todayTasksList: document.getElementById("todayTasksList"),
     subjectDeckGrid: document.getElementById("subjectDeckGrid"),
     studyTodayInlineBtn: document.getElementById("studyTodayInlineBtn"),
     addDeckBtn: document.getElementById("addDeckBtn"),
@@ -1547,36 +1546,6 @@ function renderSubjectDecks() {
       </div>
     `;
   }).join("");
-}
-
-function renderTodayTasks() {
-  const today = todayStr();
-  const tasks = appState.notes
-    .filter(n => n.nextReviewDate <= today && n.lastCompletedDate !== today && !n.mastered)
-    .sort((a, b) => `${a.nextReviewDate} ${a.reminderTime}`.localeCompare(`${b.nextReviewDate} ${b.reminderTime}`))
-    .slice(0, 12);
-
-  if (!tasks.length) {
-    els.todayTasksList.innerHTML = `<div class="empty-state">今天沒有待辦，休息一下也很好。</div>`;
-    return;
-  }
-
-  els.todayTasksList.innerHTML = tasks.map(note => `
-    <div class="task-card">
-      <div class="task-top">
-        <div>
-          <h4 class="task-title">${escapeHtml(getPlainPreviewFromHtml(note.questionHtml, 52))}</h4>
-          <div class="soft-text">${escapeHtml(getDeckName(note.deckId))} · ${escapeHtml(getCurveStageLabel(note.reviewStage))}</div>
-        </div>
-        <button class="star-btn ${note.starred ? "active" : ""}" onclick="toggleStar('${escapeAttr(note.id)}')">${note.starred ? "★" : "☆"}</button>
-      </div>
-      <div class="badge-row">
-        <span class="badge ${note.importance}">${escapeHtml(getImportanceLabel(note.importance))}</span>
-        <span class="badge difficulty ${note.difficulty}">${escapeHtml(getDifficultyLabel(note.difficulty))}</span>
-        <span class="badge">${escapeHtml(getStudyStateLabel(note))}</span>
-      </div>
-    </div>
-  `).join("");
 }
 
 function getFilteredNotes() {
@@ -3156,7 +3125,6 @@ async function renderAll() {
   populateDeckSelects();
   renderStats();
   renderSubjectDecks();
-  renderTodayTasks();
   renderNotes();
   renderCalendar();
   await renderReviewList();
@@ -9859,7 +9827,6 @@ if (e.target.closest("span[data-cloze-id]")) return;
       document.body.classList.remove("ip-show-search");
       return;
     }
-    els.todayTasksList?.closest(".section-card")?.classList.add("ip-hide-on-phone");
     els.subjectDeckGrid?.closest(".section-card")?.querySelector(".section-title-row")?.classList.add("ip-hide-on-phone");
 
     const inStudy = !!(studyState && studyState.active);
