@@ -3591,7 +3591,12 @@ function creamyFinalWhenReady(callback) {
 
 const creamyFinalPreviewState = {
   query: "",
-  scope: "queue"
+  importance: "",
+  difficulty: "",
+  studyState: "",
+  starred: "",
+  sort: "updated",
+  filtersOpen: false
 };
 
 let creamyFinalSplitDepthSaveTimer = null;
@@ -4478,46 +4483,6 @@ function getStudyPreviewFitClassFinal(text) {
   return "preview-fit-normal";
 }
 
-function noteMatchesStudyPreviewSearchFinal(note, query) {
-  const q = creamyFinalNormalizeText(query);
-
-  if (!q) return true;
-
-  const haystack = creamyFinalNormalizeText(creamyFinalGetNoteText(note));
-
-  return haystack.includes(q);
-}
-
-function getStudyPreviewCandidatesFinal() {
-  if (!studyState?.active) return [];
-
-  const query = creamyFinalPreviewState.query || "";
-  const scope = creamyFinalPreviewState.scope || "queue";
-
-  let base = studyState.notes || [];
-
-  if (scope === "all") {
-    base = appState.notes || [];
-  }
-
-  let list = base.filter(note => noteMatchesStudyPreviewSearchFinal(note, query));
-
-  if (scope === "all") {
-    const deckOrder = getSubjectDeckOrderFinal().map(deck => deck.id);
-
-    list = [...list].sort((a, b) => {
-      const ai = deckOrder.indexOf(a.deckId);
-      const bi = deckOrder.indexOf(b.deckId);
-
-      if (ai !== bi) return ai - bi;
-
-      return String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
-    });
-  }
-
-  return list;
-}
-
 function getStudyQueueIndexByNoteIdFinal(noteId) {
   return (studyState.notes || []).findIndex(note => note.id === noteId);
 }
@@ -4762,28 +4727,59 @@ function bindCreamyFinalEvents() {
   window.addEventListener("scroll", hideContextMenuFinal, true);
   window.addEventListener("resize", hideContextMenuFinal);
 
-  /*
-    Preview 搜尋。
+/*
+    側欄搜尋：
+    只更新結果，不重建輸入框，避免打斷中文輸入。
   */
   document.addEventListener("input", event => {
     const input = event.target.closest("#studyPreviewSearchInput");
     if (!input) return;
 
     creamyFinalPreviewState.query = input.value || "";
-    renderStudyPreviewRailKeepFocusFinal();
+
+    if (!event.isComposing) {
+      renderStudyPreviewResults();
+    }
+  });
+
+  document.addEventListener("compositionend", event => {
+    const input = event.target.closest("#studyPreviewSearchInput");
+    if (!input) return;
+
+    creamyFinalPreviewState.query = input.value || "";
+    renderStudyPreviewResults();
   });
 
   document.addEventListener("change", event => {
-    const select = event.target.closest("#studyPreviewScopeSelect");
+    const select = event.target.closest("[data-preview-filter]");
     if (!select) return;
 
-    creamyFinalPreviewState.scope = select.value === "all" ? "all" : "queue";
+    const key = select.dataset.previewFilter;
 
-    if (typeof playSound === "function") playSound("preview");
+    if (![
+      "importance",
+      "difficulty",
+      "studyState",
+      "starred",
+      "sort"
+    ].includes(key)) {
+      return;
+    }
 
-    renderStudyPreviewRailFinal();
+    creamyFinalPreviewState[key] = select.value;
+    renderStudyPreviewResults();
   });
 
+  /*
+    toggle 不冒泡，因此使用捕獲。
+    記住展開狀態，切卡後不會無故收起。
+  */
+  document.addEventListener("toggle", event => {
+    if (event.target.id !== "studyPreviewFilters") return;
+
+    creamyFinalPreviewState.filtersOpen = event.target.open;
+  }, true);
+	
   /*
     Preview 卡片點擊：切換到該卡。
   */
@@ -4954,77 +4950,18 @@ playSound = function(type = "save") {
 };
 
 
-/* ---------- HOTFIX preview search state ---------- */
-
-if (typeof creamyFinalPreviewState !== "undefined") {
-  if (!creamyFinalPreviewState.target) {
-    creamyFinalPreviewState.target = "both";
-  }
-}
-
-
-/* ---------- HOTFIX search text helpers ---------- */
-
-function creamyHotfixGetSearchTextByTarget(note, target) {
-  const questionText = stripHtml(note.questionHtml || note.question || "");
-  const answerText = stripHtml(note.answerHtml || note.answer || "");
-  const deckText = getDeckName(note.deckId);
-  const noteText = note.notes || "";
-
-  if (target === "question") {
-    return questionText;
-  }
-
-  if (target === "answer") {
-    return answerText;
-  }
-
-  if (target === "deck") {
-    return deckText;
-  }
-
-  if (target === "all") {
-    return [
-      questionText,
-      answerText,
-      deckText,
-      noteText
-    ].join(" ");
-  }
-
-  /*
-    default: both
-  */
-  return [
-    questionText,
-    answerText
-  ].join(" ");
-}
-
-function noteMatchesStudyPreviewSearchFinal(note, query) {
-  const q = creamyFinalNormalizeText(query);
-  if (!q) return true;
-
-  const target = creamyFinalPreviewState.target || "both";
-  const haystack = creamyFinalNormalizeText(
-    creamyHotfixGetSearchTextByTarget(note, target)
-  );
-
-  return haystack.includes(q);
-}
-
-
-/* ---------- HOTFIX render rail with search target select ---------- */
+/* ---------- 學習側欄：與卡片庫共用篩選及排序 ---------- */
 
 function renderStudyPreviewRailFinal() {
   const shell = document.querySelector(".study-shell");
   if (!shell) return;
 
   const rail = ensureStudyPreviewRailFinal();
+  const current = getCurrentStudyNote();
 
-  if (!studyState?.active || !studyState.notes?.length) {
-    shell.classList.remove("study-with-rail");
+  if (!studyState.active || !current) {
     rail.classList.add("hidden");
+    shell.classList.remove("study-with-rail");
     rail.innerHTML = "";
     return;
   }
@@ -5032,231 +4969,236 @@ function renderStudyPreviewRailFinal() {
   shell.classList.add("study-with-rail");
   rail.classList.remove("hidden");
 
-  const title = getStudyPreviewTitleFinal();
-  const candidates = getStudyPreviewCandidatesFinal();
-  const activeNote = studyState.notes[studyState.index];
+  /*
+    保留輸入框本身：
+    打字時只更新結果；切卡亦不必重新建立所有控制項。
+  */
+  if (!rail.querySelector("#studyPreviewSearchInput")) {
+    rail.innerHTML = `
+      <div class="study-preview-head">
+        <h4>卡片搜尋</h4>
+        <span id="studyPreviewResultCount"></span>
+      </div>
 
-  rail.innerHTML = `
-    <div class="study-preview-head">
-      <h4>${escapeHtml(title)}</h4>
-      <span>${studyState.notes.length} 張</span>
-    </div>
+      <label class="preview-search-label"
+        for="studyPreviewSearchInput">
+        搜尋問題、答案及筆記
+      </label>
 
-    <div class="study-preview-tools study-preview-tools-hotfix">
       <input
         id="studyPreviewSearchInput"
         class="study-preview-search"
         type="search"
         placeholder="搜尋卡片…"
-        value="${escapeAttr(creamyFinalPreviewState.query || "")}"
         autocomplete="off"
         autocapitalize="off"
         spellcheck="false"
-        inputmode="search"
-      />
-
-      <select
-        id="studyPreviewTargetSelect"
-        class="study-preview-scope"
-        title="搜尋欄位"
       >
-        <option value="both" ${creamyFinalPreviewState.target === "both" ? "selected" : ""}>Q+A</option>
-        <option value="question" ${creamyFinalPreviewState.target === "question" ? "selected" : ""}>問題</option>
-        <option value="answer" ${creamyFinalPreviewState.target === "answer" ? "selected" : ""}>答案</option>
-        <option value="deck" ${creamyFinalPreviewState.target === "deck" ? "selected" : ""}>Deck</option>
-        <option value="all" ${creamyFinalPreviewState.target === "all" ? "selected" : ""}>全部欄位</option>
-      </select>
 
-      <select
-        id="studyPreviewScopeSelect"
-        class="study-preview-scope"
-        title="搜尋範圍"
-      >
-        <option value="queue" ${creamyFinalPreviewState.scope === "queue" ? "selected" : ""}>目前</option>
-        <option value="all" ${creamyFinalPreviewState.scope === "all" ? "selected" : ""}>全部</option>
-      </select>
-    </div>
+      <details id="studyPreviewFilters" class="preview-filters">
+        <summary>篩選與排序</summary>
 
-    <div class="study-preview-list" id="studyPreviewList">
-      ${
-        candidates.length
-          ? candidates.map(note => {
-              const deck = getDeck(note.deckId);
-              const q = getPlainPreviewFromHtml(note.questionHtml, 120);
-              const queueIndex = getStudyQueueIndexByNoteIdFinal(note.id);
-              const forcedActiveId = window.__creamyForcedActiveStudyNoteId || "";
-const currentActiveId = forcedActiveId || activeNote?.id || "";
-const active = String(currentActiveId) === String(note.id) ? "active" : "";
-              const fromAll = queueIndex === -1 ? "from-all-decks" : "";
-              const fit = getStudyPreviewFitClassFinal(q);
+        <div class="preview-filter-grid">
+          <label>
+            <span>重要性</span>
+            <select data-preview-filter="importance"></select>
+          </label>
 
-              return `
-                <button
-                  type="button"
-                  class="study-preview-card ${active} ${fromAll} ${fit}"
-                  data-study-preview-note="${escapeAttr(note.id)}"
-                  title="切換到這張卡片"
-                >
-                  <div class="study-preview-top">
-                    <span class="study-preview-dot" style="--dot-color:${escapeAttr(deck.color)}"></span>
-                    <span>${escapeHtml(deck.name)}</span>
-                  </div>
+          <label>
+            <span>難度</span>
+            <select data-preview-filter="difficulty"></select>
+          </label>
 
-                  <div class="study-preview-q">
-                    ${escapeHtml(q || "無文字問題")}
-                  </div>
+          <label>
+            <span>學習狀態</span>
+            <select data-preview-filter="studyState"></select>
+          </label>
 
-                  <div class="study-preview-meta">
-                    <span class="study-preview-pill">${escapeHtml(getStudyStateLabel(note))}</span>
-                    <span class="study-preview-pill">${escapeHtml(getCurveStageLabel(note.reviewStage))}</span>
-                    ${queueIndex === -1 ? `<span class="study-preview-pill extra">可加入</span>` : ""}
-                  </div>
-                </button>
-              `;
-            }).join("")
-          : `<div class="study-preview-empty">沒有符合搜尋的卡片</div>`
+          <label>
+            <span>星號</span>
+            <select data-preview-filter="starred"></select>
+          </label>
+
+          <label class="preview-sort-field">
+            <span>排序</span>
+            <select data-preview-filter="sort"></select>
+          </label>
+        </div>
+      </details>
+
+      <section class="preview-current-section"
+        aria-label="正在學習">
+        <h4 class="preview-section-title">正在學習</h4>
+        <div id="studyPreviewCurrent"></div>
+      </section>
+
+      <section aria-label="其他卡片">
+        <h4 class="preview-section-title">本輪其他卡片</h4>
+        <div id="studyPreviewList" class="study-preview-list"></div>
+      </section>
+    `;
+
+    /*
+      選項直接取自卡片庫，避免兩邊文字及值不同。
+      不複製 ID 或事件，只複製 option 元素。
+    */
+    const sources = {
+      importance: els.filterImportance,
+      difficulty: els.filterDifficulty,
+      studyState: els.filterStudyState,
+      starred: els.filterStarred,
+      sort: els.notesSortInput
+    };
+
+    Object.entries(sources).forEach(([key, source]) => {
+      const select = rail.querySelector(
+        `[data-preview-filter="${key}"]`
+      );
+
+      if (!source || !select) return;
+
+      select.replaceChildren(
+        ...Array.from(source.options, option => option.cloneNode(true))
+      );
+
+      select.value = creamyFinalPreviewState[key];
+
+      if (select.selectedIndex === -1) {
+        select.selectedIndex = 0;
+        creamyFinalPreviewState[key] = select.value;
       }
-    </div>
+    });
+  }
+
+  const input = rail.querySelector("#studyPreviewSearchInput");
+
+  if (input.value !== creamyFinalPreviewState.query) {
+    input.value = creamyFinalPreviewState.query;
+  }
+
+  const details = rail.querySelector("#studyPreviewFilters");
+  const shouldOpen = !!creamyFinalPreviewState.filtersOpen;
+
+  if (details.open !== shouldOpen) {
+    details.open = shouldOpen;
+  }
+
+  renderStudyPreviewResults();
+}
+
+function buildStudyPreviewCard(note, current = false) {
+  const deck = getDeck(note.deckId);
+  const question = getPlainPreviewFromHtml(
+    note.questionHtml || textToHtml(note.question || ""),
+    160
+  );
+
+  const fit = getStudyPreviewFitClassFinal(question);
+
+  return `
+    <button
+      type="button"
+      class="study-preview-card ${fit} ${
+        current ? "active preview-current-card" : ""
+      }"
+      data-study-preview-note="${escapeAttr(note.id)}"
+      ${current ? 'aria-current="true"' : ""}
+      title="${current ? "正在學習的卡片" : "切換到這張卡片"}"
+    >
+      <div class="study-preview-top">
+        <span
+          class="study-preview-dot"
+          style="--dot-color:${escapeAttr(deck.color)}"
+        ></span>
+        <span>${escapeHtml(deck.name)}</span>
+      </div>
+
+      <div class="study-preview-q">
+        ${escapeHtml(question || "圖片卡片")}
+      </div>
+
+      <div class="study-preview-meta">
+        ${
+          current
+            ? '<span class="study-preview-pill">正在學習</span>'
+            : ""
+        }
+        <span class="study-preview-pill">
+          ${escapeHtml(getStudyStateLabel(note))}
+        </span>
+        <span class="study-preview-pill">
+          ${escapeHtml(getCurveStageLabel(note.reviewStage))}
+        </span>
+      </div>
+    </button>
   `;
 }
 
+function renderStudyPreviewResults() {
+  if (!studyState.active) return;
 
-/* ---------- HOTFIX no-rerender live filtering ---------- */
-
-function creamyHotfixApplyPreviewSearchFilter() {
-  if (!studyState?.active) return;
-
-  const input = document.getElementById("studyPreviewSearchInput");
-  if (input) {
-    creamyFinalPreviewState.query = input.value || "";
-  }
-
-  const query = creamyFinalPreviewState.query || "";
-  const scope = creamyFinalPreviewState.scope || "queue";
-  const cards = Array.from(document.querySelectorAll("[data-study-preview-note]"));
-
-  let visibleCount = 0;
-
-  cards.forEach(card => {
-    const noteId = card.dataset.studyPreviewNote;
-    const note = appState.notes.find(n => n.id === noteId);
-
-    if (!note) {
-      card.hidden = true;
-      return;
-    }
-
-    /*
-      scope = queue 時，只顯示 queue 內。
-      scope = all 時，renderStudyPreviewRailFinal 本身會重畫全部。
-      這裡仍保險處理。
-    */
-    if (scope === "queue" && getStudyQueueIndexByNoteIdFinal(note.id) === -1) {
-      card.hidden = true;
-      return;
-    }
-
-    const matched = noteMatchesStudyPreviewSearchFinal(note, query);
-    card.hidden = !matched;
-
-    if (matched) visibleCount += 1;
-  });
-
-  let empty = document.getElementById("studyPreviewEmptyHotfix");
+  const current = getCurrentStudyNote();
+  const pinned = document.getElementById("studyPreviewCurrent");
   const list = document.getElementById("studyPreviewList");
+  const count = document.getElementById("studyPreviewResultCount");
 
-  if (!list) return;
+  if (!current || !pinned || !list) return;
 
-  if (!visibleCount) {
-    if (!empty) {
-      empty = document.createElement("div");
-      empty.id = "studyPreviewEmptyHotfix";
-      empty.className = "study-preview-empty";
-      empty.textContent = "沒有符合搜尋的卡片";
-      list.appendChild(empty);
-    }
-  } else if (empty) {
-    empty.remove();
+  /*
+    置頂只屬於畫面呈現。
+    不排序、不 unshift、不 push 真正的複習佇列。
+  */
+  pinned.innerHTML = buildStudyPreviewCard(current, true);
+
+  const seen = new Set();
+  const canonical = new Map(
+    appState.notes.map(note => [String(note.id), note])
+  );
+
+  const candidates = (studyState.notes || [])
+    .map(note => canonical.get(String(note.id)))
+    .filter(note => {
+      if (!note) return false;
+
+      const id = String(note.id);
+
+      if (id === String(current.id) || seen.has(id)) {
+        return false;
+      }
+
+      seen.add(id);
+      return true;
+    });
+
+  const filters = {
+    query: creamyFinalPreviewState.query,
+    deckId: "",
+    importance: creamyFinalPreviewState.importance,
+    difficulty: creamyFinalPreviewState.difficulty,
+    studyState: creamyFinalPreviewState.studyState,
+    starred: creamyFinalPreviewState.starred
+  };
+
+  const filtered = getFilteredNotes(filters, candidates);
+
+  const sorted = sortRecallCards(
+    filtered,
+    creamyFinalPreviewState.sort,
+    creamyFinalPreviewState.query
+  );
+
+  list.innerHTML = sorted.length
+    ? sorted.map(note => buildStudyPreviewCard(note)).join("")
+    : `
+      <div class="study-preview-empty">
+        本輪沒有其他符合條件的卡片。
+      </div>
+    `;
+
+  if (count) {
+    count.textContent = `${sorted.length} 張結果`;
   }
 }
-
-
-/* 
-  重要：
-  覆寫舊的 keep focus function。
-  之前每次 input 都 innerHTML 重畫，會造成打字 double。
-  現在 input 時只 filter，不重畫。
-*/
-function renderStudyPreviewRailKeepFocusFinal() {
-  creamyHotfixApplyPreviewSearchFilter();
-}
-
-
-/* ---------- HOTFIX event binding ---------- */
-
-function bindCreamyHotfixPreviewEvents() {
-  if (window.__creamyHotfixPreviewEventsBound) return;
-  window.__creamyHotfixPreviewEventsBound = true;
-
-  /*
-    使用 beforeinput / input 時，不重新 render rail。
-    只做 live filter，避免中文字/英文輸入被重送造成 double typing。
-  */
-  document.addEventListener("input", event => {
-    const input = event.target.closest("#studyPreviewSearchInput");
-    if (!input) return;
-
-    creamyFinalPreviewState.query = input.value || "";
-    creamyHotfixApplyPreviewSearchFilter();
-  }, true);
-
-  document.addEventListener("change", event => {
-    const targetSelect = event.target.closest("#studyPreviewTargetSelect");
-    if (targetSelect) {
-      creamyFinalPreviewState.target = targetSelect.value || "both";
-      creamyHotfixApplyPreviewSearchFilter();
-      if (typeof playSound === "function") playSound("preview");
-      return;
-    }
-
-    const scopeSelect = event.target.closest("#studyPreviewScopeSelect");
-    if (scopeSelect) {
-      creamyFinalPreviewState.scope = scopeSelect.value === "all" ? "all" : "queue";
-
-      /*
-        scope 從目前切全部時，需要重畫候選清單；
-        但這不是打字，不會造成 double typing。
-      */
-      renderStudyPreviewRailFinal();
-
-      if (typeof playSound === "function") playSound("preview");
-    }
-  }, true);
-
-  /*
-    使用者第一次互動時 resume AudioContext 限制。
-    雖然 playSound 每次都 new AudioContext，
-    但部分瀏覽器仍需要先有 user gesture。
-  */
-  document.addEventListener("pointerdown", () => {
-    window.__creamyAudioUnlocked = true;
-  }, { once: true, capture: true });
-}
-
-document.addEventListener("DOMContentLoaded", () => {
-  creamyFinalWhenReady(() => {
-    bindCreamyHotfixPreviewEvents();
-
-    if (studyState?.active) {
-      renderStudyPreviewRailFinal();
-    }
-  });
-});
-
-
-/* ---------- expose ---------- */
-
-window.creamyHotfixApplyPreviewSearchFilter = creamyHotfixApplyPreviewSearchFilter;
 
 /* =========================================================
    HOTFIX B:
@@ -7867,51 +7809,62 @@ if (inStudyMode && !studyInlineEditing) {
     - 不 move to front
     - 不寫入 note
   */
-  window.jumpStudyPreviewByNoteFinal = jumpStudyPreviewByNoteFinal = function (noteId) {
-    if (studyInlineEditing) {
-      showToast("請先儲存或取消編輯", "", "warn");
-      return;
-    }
+window.jumpStudyPreviewByNoteFinal =
+    jumpStudyPreviewByNoteFinal =
+    function (noteId) {
+      if (studyInlineEditing) {
+        showToast("請先儲存或取消編輯", "", "warn");
+        return;
+      }
 
-    if (!studyState?.active) return;
+      if (!studyState.active) return;
 
-    const target = csFindNote(noteId);
-    if (!target) return;
+      const target = csFindNote(noteId);
 
-    if (!csIsValidStudyNote(target)) {
-      showToast("這張卡內容不完整", "請先編輯卡片內容。", "warn");
-      return;
-    }
+      if (!target || !csIsValidStudyNote(target)) {
+        showToast("這張卡目前無法開啟", "請確認卡片仍存在且有問題內容。", "warn");
+        return;
+      }
 
-    csRefreshStudyQueueReferences();
+      /*
+        不因搜尋或置頂增刪、移動佇列。
+        只允許跳到本輪既有卡片。
+      */
+      const index = studyState.notes.findIndex(
+        note => String(note.id) === String(noteId)
+      );
 
-    let index = studyState.notes.findIndex(note => csId(note.id) === csId(target.id));
+      if (index === -1) {
+        showToast("這張卡不在本輪清單內", "本輪複習順序保持不變。", "info");
+        return;
+      }
 
-    /*
-      如果目前是「全部」搜尋找到的卡，不在 queue，就加入 queue 尾端。
-      只加入，不改其他順序。
-    */
-    if (index === -1) {
-      studyState.notes.push(target);
-      studyState.notes = csCanonicalizeQueue(studyState.notes);
-      index = studyState.notes.findIndex(note => csId(note.id) === csId(target.id));
-    }
+      studyState.index = index;
+      studyState.answerVisible = false;
 
-    studyState.index = Math.max(0, index);
-    studyState.total = Math.max(studyState.total || 0, studyState.notes.length);
-    studyState.answerVisible = false;
+      /*
+        成功定位之後，才清空搜尋。
+        其餘篩選、排序及展開狀態全部保留。
+      */
+      creamyFinalPreviewState.query = "";
 
-    /*
-      清掉之前 ActiveGuard 留下的 forced id。
-      之後 active 只看真正 index。
-    */
-    window.__creamyForcedActiveStudyNoteId = "";
-    window.__creamyForcedActiveStudyNoteUntil = 0;
+      const input = document.getElementById(
+        "studyPreviewSearchInput"
+      );
 
-    if (typeof playSound === "function") playSound("preview");
+      if (input) input.value = "";
 
-    renderStudyMode();
-  };
+      window.__creamyForcedActiveStudyNoteId = "";
+      window.__creamyForcedActiveStudyNoteUntil = 0;
+
+      playSound("preview");
+      renderStudyMode();
+
+      document.getElementById("studyPreviewRail")?.scrollTo({
+        top: 0,
+        behavior: "auto"
+      });
+    };
 
   /* ---------- safe render study mode ---------- */
 
@@ -8250,116 +8203,6 @@ els.studyQuestion.innerHTML = questionHtml;
 
     renderAll();
   };
-
-  /* ---------- safe preview rail active rendering ---------- */
-
-  if (typeof renderStudyPreviewRailFinal === "function") {
-    window.renderStudyPreviewRailFinal = renderStudyPreviewRailFinal = function () {
-      const shell = document.querySelector(".study-shell");
-      if (!shell) return;
-
-      const rail = ensureStudyPreviewRailFinal();
-
-      if (!studyState?.active || !studyState.notes?.length) {
-        shell.classList.remove("study-with-rail");
-        rail.classList.add("hidden");
-        rail.innerHTML = "";
-        return;
-      }
-
-      csRefreshStudyQueueReferences();
-
-      shell.classList.add("study-with-rail");
-      rail.classList.remove("hidden");
-
-      const title = getStudyPreviewTitleFinal();
-      const candidates = getStudyPreviewCandidatesFinal();
-      const activeNote = studyState.notes[studyState.index];
-      const activeId = csId(activeNote?.id);
-
-      rail.innerHTML = `
-        <div class="study-preview-head">
-          <h4>${escapeHtml(title)}</h4>
-          <span>${studyState.notes.length} 張</span>
-        </div>
-
-        <div class="study-preview-tools study-preview-tools-hotfix">
-          <input
-            id="studyPreviewSearchInput"
-            class="study-preview-search"
-            type="search"
-            placeholder="搜尋卡片…"
-            value="${escapeAttr(creamyFinalPreviewState.query || "")}"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-            inputmode="search"
-          />
-
-          <select
-            id="studyPreviewTargetSelect"
-            class="study-preview-scope"
-            title="搜尋欄位"
-          >
-            <option value="both" ${creamyFinalPreviewState.target === "both" ? "selected" : ""}>Q+A</option>
-            <option value="question" ${creamyFinalPreviewState.target === "question" ? "selected" : ""}>問題</option>
-            <option value="answer" ${creamyFinalPreviewState.target === "answer" ? "selected" : ""}>答案</option>
-            <option value="deck" ${creamyFinalPreviewState.target === "deck" ? "selected" : ""}>Deck</option>
-            <option value="all" ${creamyFinalPreviewState.target === "all" ? "selected" : ""}>全部欄位</option>
-          </select>
-
-          <select
-            id="studyPreviewScopeSelect"
-            class="study-preview-scope"
-            title="搜尋範圍"
-          >
-            <option value="queue" ${creamyFinalPreviewState.scope === "queue" ? "selected" : ""}>目前</option>
-            <option value="all" ${creamyFinalPreviewState.scope === "all" ? "selected" : ""}>全部</option>
-          </select>
-        </div>
-
-        <div class="study-preview-list" id="studyPreviewList">
-          ${
-            candidates.length
-              ? candidates.map(rawNote => {
-                  const note = csCanonicalNote(rawNote);
-                  const deck = getDeck(note.deckId);
-                  const q = getPlainPreviewFromHtml(note.questionHtml, 120);
-                  const queueIndex = getStudyQueueIndexByNoteIdFinal(note.id);
-                  const active = csId(note.id) === activeId ? "active" : "";
-                  const fromAll = queueIndex === -1 ? "from-all-decks" : "";
-                  const fit = getStudyPreviewFitClassFinal(q);
-
-                  return `
-                    <button
-                      type="button"
-                      class="study-preview-card ${active} ${fromAll} ${fit}"
-                      data-study-preview-note="${escapeAttr(note.id)}"
-                      title="切換到這張卡片"
-                    >
-                      <div class="study-preview-top">
-                        <span class="study-preview-dot" style="--dot-color:${escapeAttr(deck.color)}"></span>
-                        <span>${escapeHtml(deck.name)}</span>
-                      </div>
-
-                      <div class="study-preview-q">
-                        ${escapeHtml(q || "無文字問題")}
-                      </div>
-
-                      <div class="study-preview-meta">
-                        <span class="study-preview-pill">${escapeHtml(getStudyStateLabel(note))}</span>
-                        <span class="study-preview-pill">${escapeHtml(getCurveStageLabel(note.reviewStage))}</span>
-                        ${queueIndex === -1 ? `<span class="study-preview-pill extra">可加入</span>` : ""}
-                      </div>
-                    </button>
-                  `;
-                }).join("")
-              : `<div class="study-preview-empty">沒有符合搜尋的卡片</div>`
-          }
-        </div>
-      `;
-    };
-  }
 
   /* ---------- prevent adding missed point while not editing ---------- */
 
@@ -12201,79 +12044,62 @@ if (e.target.closest("span[data-cloze-id]")) return;
      6. 改良卡片篩選
      ======================================================= */
 
-  window.getFilteredNotes =
+ window.getFilteredNotes =
     getFilteredNotes =
-    function () {
-      const query =
-        normalizeSearchTextV2(
-          els.searchInput?.value || ""
-        );
+    function (filters = null, notes = appState.notes) {
+      /*
+        卡片庫不傳參數：讀取卡片庫控制項。
+        學習側欄傳入自身狀態：共用相同判斷。
+      */
+      const values = filters || {
+        query: els.searchInput?.value || "",
+        deckId: currentDeckWall || els.filterDeck?.value || "",
+        importance: els.filterImportance?.value || "",
+        difficulty: els.filterDifficulty?.value || "",
+        studyState: els.filterStudyState?.value || "",
+        starred: els.filterStarred?.value || ""
+      };
 
-      const deckId =
-        currentDeckWall ||
-        els.filterDeck?.value ||
-        "";
+      const query = normalizeSearchTextV2(values.query || "");
+      const tokens = query.split(" ").filter(Boolean);
+      const stateFilter = values.studyState || "";
 
-      const importance =
-        els.filterImportance?.value || "";
+      return notes.filter(note => {
+        const parts = getNoteSearchPartsV2(note);
 
-      const difficulty =
-        els.filterDifficulty?.value || "";
-
-      const stateFilter =
-        els.filterStudyState?.value || "";
-
-      const starred =
-        els.filterStarred?.value || "";
-
-      return appState.notes.filter(note => {
-        const parts =
-          getNoteSearchPartsV2(note);
-
+        /*
+          搜尋只包含問題、答案及補充筆記。
+          Deck 由 Deck 篩選負責，不混入關鍵字命中。
+        */
         const haystack = [
           parts.question,
           parts.answer,
-          parts.notes,
-          parts.deck
+          parts.notes
         ].join(" ");
 
-        const tokens =
-          query.split(" ").filter(Boolean);
+        if (!tokens.every(token => haystack.includes(token))) {
+          return false;
+        }
+
+        if (values.deckId && note.deckId !== values.deckId) {
+          return false;
+        }
 
         if (
-          query &&
-          !tokens.every(token =>
-            haystack.includes(token)
-          )
+          values.importance &&
+          note.importance !== values.importance
         ) {
           return false;
         }
 
         if (
-          deckId &&
-          note.deckId !== deckId
+          values.difficulty &&
+          note.difficulty !== values.difficulty
         ) {
           return false;
         }
 
-        if (
-          importance &&
-          note.importance !== importance
-        ) {
-          return false;
-        }
-
-        if (
-          difficulty &&
-          note.difficulty !== difficulty
-        ) {
-          return false;
-        }
-
-        if (
-          stateFilter === "wrong" &&
-          !isWrongCardV2(note)
-        ) {
+        if (stateFilter === "wrong" && !isWrongCardV2(note)) {
           return false;
         }
 
@@ -12286,25 +12112,17 @@ if (e.target.closest("span[data-cloze-id]")) return;
 
         if (
           stateFilter &&
-          !["wrong", "frequent"].includes(
-            stateFilter
-          ) &&
+          !["wrong", "frequent"].includes(stateFilter) &&
           getStudyState(note) !== stateFilter
         ) {
           return false;
         }
 
-        if (
-          starred === "starred" &&
-          !note.starred
-        ) {
+        if (values.starred === "starred" && !note.starred) {
           return false;
         }
 
-        if (
-          starred === "unstarred" &&
-          note.starred
-        ) {
+        if (values.starred === "unstarred" && note.starred) {
           return false;
         }
 
@@ -12636,242 +12454,7 @@ if (e.target.closest("span[data-cloze-id]")) return;
       );
     };
 
-  /* =======================================================
-     9. Preview 搜尋刪字後恢復
-     ======================================================= */
-
-  function getPreviewBaseNotesV2() {
-    if (!studyState?.active) return [];
-
-    let notes =
-      creamyFinalPreviewState.scope === "all"
-        ? [...appState.notes]
-        : [...(studyState.notes || [])];
-
-    const seen = new Set();
-
-    notes = notes.filter(note => {
-      if (!note?.id) return false;
-
-      const id = String(note.id);
-
-      if (seen.has(id)) return false;
-
-      seen.add(id);
-      return true;
-    });
-
-    if (
-      creamyFinalPreviewState.scope === "all"
-    ) {
-      const deckOrder =
-        typeof getSubjectDeckOrderFinal ===
-        "function"
-          ? getSubjectDeckOrderFinal().map(
-              deck => deck.id
-            )
-          : appState.decks.map(
-              deck => deck.id
-            );
-
-      notes.sort((a, b) => {
-        const deckDifference =
-          deckOrder.indexOf(a.deckId) -
-          deckOrder.indexOf(b.deckId);
-
-        return (
-          deckDifference ||
-          fallbackUpdatedSortV2(a, b)
-        );
-      });
-    }
-
-    return notes;
-  }
-
-  function previewCardHtmlV2(note) {
-    const deck = getDeck(note.deckId);
-
-    const question =
-      getPlainPreviewFromHtml(
-        note.questionHtml,
-        120
-      );
-
-    const queueIndex =
-      typeof getStudyQueueIndexByNoteIdFinal ===
-      "function"
-        ? getStudyQueueIndexByNoteIdFinal(
-            note.id
-          )
-        : -1;
-
-    const activeId =
-      String(
-        studyState.notes?.[
-          studyState.index
-        ]?.id || ""
-      );
-
-    const active =
-      String(note.id) === activeId
-        ? "active"
-        : "";
-
-    const fromAll =
-      queueIndex === -1
-        ? "from-all-decks"
-        : "";
-
-    const fit =
-      typeof getStudyPreviewFitClassFinal ===
-      "function"
-        ? getStudyPreviewFitClassFinal(
-            question
-          )
-        : "";
-
-    return `
-      <button
-        type="button"
-        class="study-preview-card ${active} ${fromAll} ${fit}"
-        data-study-preview-note="${escapeAttr(note.id)}"
-        title="切換到這張卡片"
-      >
-        <div class="study-preview-top">
-          <span
-            class="study-preview-dot"
-            style="--dot-color:${escapeAttr(deck.color)}"
-          ></span>
-
-          <span>${escapeHtml(deck.name)}</span>
-        </div>
-
-        <div class="study-preview-q">
-          ${escapeHtml(question || "無文字問題")}
-        </div>
-
-        <div class="study-preview-meta">
-          <span class="study-preview-pill">
-            ${escapeHtml(getStudyStateLabel(note))}
-          </span>
-
-          <span class="study-preview-pill">
-            ${escapeHtml(
-              getCurveStageLabel(
-                note.reviewStage
-              )
-            )}
-          </span>
-
-          ${
-            queueIndex === -1
-              ? `<span class="study-preview-pill extra">可加入</span>`
-              : ""
-          }
-        </div>
-      </button>
-    `;
-  }
-
-  function rebuildPreviewListV2() {
-    const list =
-      document.getElementById(
-        "studyPreviewList"
-      );
-
-    if (!list || !studyState?.active) {
-      return;
-    }
-
-    const query =
-      creamyFinalPreviewState.query || "";
-
-    const notes =
-      getPreviewBaseNotesV2()
-        .filter(note =>
-          typeof noteMatchesStudyPreviewSearchFinal ===
-          "function"
-            ? noteMatchesStudyPreviewSearchFinal(
-                note,
-                query
-              )
-            : true
-        );
-
-    list.innerHTML = notes.length
-      ? notes.map(previewCardHtmlV2).join("")
-      : `<div class="study-preview-empty">沒有符合搜尋的卡片</div>`;
-  }
-
-  let previewRefreshFrame = 0;
-
-  function schedulePreviewRefreshV2() {
-    cancelAnimationFrame(
-      previewRefreshFrame
-    );
-
-    previewRefreshFrame =
-      requestAnimationFrame(
-        rebuildPreviewListV2
-      );
-  }
-
-  document.addEventListener(
-    "input",
-    event => {
-      const input =
-        event.target.closest(
-          "#studyPreviewSearchInput"
-        );
-
-      if (!input) return;
-
-      creamyFinalPreviewState.query =
-        input.value || "";
-
-      if (!event.isComposing) {
-        schedulePreviewRefreshV2();
-      }
-    },
-    true
-  );
-
-  document.addEventListener(
-    "compositionend",
-    event => {
-      if (
-        !event.target.closest(
-          "#studyPreviewSearchInput"
-        )
-      ) {
-        return;
-      }
-
-      creamyFinalPreviewState.query =
-        event.target.value || "";
-
-      schedulePreviewRefreshV2();
-    },
-    true
-  );
-
-  document.addEventListener(
-    "change",
-    event => {
-      if (
-        event.target.closest(
-          "#studyPreviewTargetSelect, #studyPreviewScopeSelect"
-        )
-      ) {
-        setTimeout(
-          schedulePreviewRefreshV2,
-          0
-        );
-      }
-    },
-    true
-  );
+ 
 
   /* =======================================================
      Init
@@ -13014,10 +12597,12 @@ if (e.target.closest("span[data-cloze-id]")) return;
     );
   }
 
-  function sortCards(notes) {
+  function sortCards(
+    notes,
+    mode = getSelectedSortMode(),
+    query = els.searchInput?.value.trim() || ""
+  ) {
     const result = [...notes];
-    const mode = getSelectedSortMode();
-    const query = els.searchInput?.value.trim() || "";
 
     const updatedFallback = (a, b) =>
       sortDateValue(b.updatedAt) -
@@ -13106,6 +12691,12 @@ if (e.target.closest("span[data-cloze-id]")) return;
     return result.sort(updatedFallback);
   }
 
+/*
+    卡片庫與側欄共用這一個排序入口。
+    這不是新增事件處理器。
+  */
+  window.sortRecallCards = sortCards;
+	
   function ensureSortSelector() {
     const filters = document.querySelector(
       "#notesView .filters-grid"
